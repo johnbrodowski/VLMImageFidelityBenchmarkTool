@@ -30,6 +30,8 @@ namespace VLMImageFidelityBenchmarkTool
         private bool _isBusy = false;
 
         private readonly List<string[]> _runLog = new();
+        private int _sortCol = -1;
+        private bool _sortAsc = true;
 
         // Run log column indices
         private const int ColTime = 0, ColFile = 1, ColTokens = 2, ColTps = 3,
@@ -49,6 +51,7 @@ namespace VLMImageFidelityBenchmarkTool
             btnImage.Click += BtnImage_Click;
             btnResetImage.Click += (s, ev) => { trkScale.Value = 100; trkQuality.Value = 95; UpdatePreview(); SaveSettings(); };
             btnSaveReport.Click += BtnSaveReport_Click;
+            lvRunLog.ColumnClick += LvRunLog_ColumnClick;
             btnRunTest.Click += async (s, ev) => await RunAutoTestAsync();
             btnStopTest.Click += (s, ev) => { _testCts?.Cancel(); SetStatus("Stopping test…"); };
             trkScale.Scroll += (s, ev) => { UpdatePreview(); SaveSettings(); };
@@ -397,8 +400,8 @@ namespace VLMImageFidelityBenchmarkTool
                 return;
 
             SetBusy(true, "Generating…");
-            AppendChat("\r\nYou: ", ChatColorUser, bold: true);
-            AppendChat(userMessage + "\r\n", ChatColorUser);
+            AppendChat("You: ", ChatColorUser, bold: true);
+            AppendChat(userMessage + "\r\n", Color.Black);
             ScrollChatToBottom();
             txtMessage.Clear();
             bool firstToken = true;
@@ -469,21 +472,17 @@ namespace VLMImageFidelityBenchmarkTool
                             {
                                 if (firstToken)
                                 {
-                                    AppendChat("\r\nAssistant: ", ChatColorAssistant, bold: true);
+                                    AppendChat("Assistant: ", ChatColorAssistant, bold: true);
                                     firstToken = false;
                                     ScrollChatToBottom();
                                 }
-                                AppendChat(token, ChatColorAssistant);
+                                AppendChat(token, Color.Black);
                             });
                         }
                     }
                 });
 
-                Invoke(() =>
-                {
-                    rtbChat.AppendText("\r\n");
-                    ScrollChatToBottom();
-                });
+                Invoke(() => { AppendChat("\r\n", Color.Black); ScrollChatToBottom(); });
 
                 SetStatus("Done.");
             }
@@ -619,7 +618,7 @@ namespace VLMImageFidelityBenchmarkTool
                         bool hasImg = testImg != null && File.Exists(testImg);
 
                         bool firstToken = true;
-                        Invoke(() => { AppendChat($"[Test {run}/{total}] Scale:{scale}% Q:{quality}", ChatColorMeta, bold: true); ScrollChatToBottom(); });
+                        Invoke(() => { AppendChat($"[Test {run}/{total}] Scale:{scale}% Q:{quality}\r\n", Color.DarkBlue, bold: true); ScrollChatToBottom(); });
 
                         await Task.Run(async () =>
                         {
@@ -663,8 +662,8 @@ namespace VLMImageFidelityBenchmarkTool
                                 tokens++;
                                 Invoke(() =>
                                 {
-                                    if (firstToken) { AppendChat("\r\nAssistant: ", ChatColorAssistant, bold: true); firstToken = false; ScrollChatToBottom(); }
-                                    AppendChat(tok, ChatColorAssistant);
+                                    if (firstToken) { AppendChat("Response: ", ChatColorAssistant, bold: true); firstToken = false; ScrollChatToBottom(); }
+                                    AppendChat(tok, Color.Black);
                                 });
                             }
 
@@ -679,7 +678,7 @@ namespace VLMImageFidelityBenchmarkTool
 
                             Invoke(() =>
                             {
-                                rtbChat.AppendText("\r\n");
+                                AppendChat($"[{tokens} tokens  {tps:F1} tok/s  TTFT {ttftMs}ms{(stopped ? "  stopped" : "")}]\r\n\r\n", Color.DarkMagenta);
                                 AddRunLogEntry(DateTime.Now.ToString("HH:mm:ss"),
                                     Path.GetFileName(imagePath), tokens, tps, ttftMs,
                                     $"{w}×{h}", scale, quality, stopped);
@@ -760,6 +759,47 @@ namespace VLMImageFidelityBenchmarkTool
 
         // ── Run log ─────────────────────────────────────────────────────────
 
+        private void LvRunLog_ColumnClick(object? sender, ColumnClickEventArgs e)
+        {
+            if (_sortCol == e.Column)
+                _sortAsc = !_sortAsc;
+            else
+            {
+                _sortCol = e.Column;
+                _sortAsc = true;
+            }
+            RefreshListView();
+        }
+
+        // Numeric columns — sort as number, fall back to string
+        private static readonly HashSet<int> NumericCols = [ColTokens, ColTps, ColTtft, ColScale, ColQuality];
+
+        private void RefreshListView()
+        {
+            IEnumerable<string[]> ordered = _runLog;
+            if (_sortCol >= 0)
+            {
+                if (NumericCols.Contains(_sortCol))
+                    ordered = _sortAsc
+                        ? _runLog.OrderBy(r => double.TryParse(r[_sortCol], out double v) ? v : 0)
+                        : _runLog.OrderByDescending(r => double.TryParse(r[_sortCol], out double v) ? v : 0);
+                else
+                    ordered = _sortAsc
+                        ? _runLog.OrderBy(r => r[_sortCol], StringComparer.OrdinalIgnoreCase)
+                        : _runLog.OrderByDescending(r => r[_sortCol], StringComparer.OrdinalIgnoreCase);
+            }
+
+            lvRunLog.BeginUpdate();
+            lvRunLog.Items.Clear();
+            foreach (var row in ordered)
+            {
+                var item = new ListViewItem(row[ColTime]);
+                for (int i = 1; i < row.Length; i++) item.SubItems.Add(row[i]);
+                lvRunLog.Items.Add(item);
+            }
+            lvRunLog.EndUpdate();
+        }
+
         private void AddRunLogEntry(string time, string file, int tokens, double tps, long ttft,
             string size, int scale, int quality, bool stopped)
         {
@@ -769,10 +809,7 @@ namespace VLMImageFidelityBenchmarkTool
                 stopped ? "Yes" : "No"
             ];
             _runLog.Insert(0, row);
-
-            var item = new ListViewItem(row[ColTime]);
-            for (int i = 1; i < row.Length; i++) item.SubItems.Add(row[i]);
-            lvRunLog.Items.Insert(0, item);
+            RefreshListView();
         }
 
         private void BtnSaveReport_Click(object sender, EventArgs e)

@@ -22,6 +22,7 @@
             modelToolStripMenuItem = new ToolStripMenuItem();
             projToolStripMenuItem = new ToolStripMenuItem();
             loadModelToolStripMenuItem = new ToolStripMenuItem();
+            resetDefaultsToolStripMenuItem = new ToolStripMenuItem();
             statusStrip1 = new StatusStrip();
             statusLabel = new ToolStripStatusLabel();
             statsLabel = new ToolStripStatusLabel();
@@ -72,7 +73,6 @@
             btnRunTest = new Button();
             btnStopTest = new Button();
             toolTip1 = new ToolTip(components);
-            resetDefaultsToolStripMenuItem = new ToolStripMenuItem();
             menuStrip1.SuspendLayout();
             statusStrip1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)pbOriginal).BeginInit();
@@ -109,7 +109,7 @@
             // 
             selectModelToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { modelToolStripMenuItem, projToolStripMenuItem });
             selectModelToolStripMenuItem.Name = "selectModelToolStripMenuItem";
-            selectModelToolStripMenuItem.Size = new Size(147, 22);
+            selectModelToolStripMenuItem.Size = new Size(148, 22);
             selectModelToolStripMenuItem.Text = "&Select Models";
             // 
             // modelToolStripMenuItem
@@ -127,13 +127,13 @@
             // loadModelToolStripMenuItem
             // 
             loadModelToolStripMenuItem.Name = "loadModelToolStripMenuItem";
-            loadModelToolStripMenuItem.Size = new Size(147, 22);
+            loadModelToolStripMenuItem.Size = new Size(148, 22);
             loadModelToolStripMenuItem.Text = "&Load Model";
             // 
             // resetDefaultsToolStripMenuItem
             // 
             resetDefaultsToolStripMenuItem.Name = "resetDefaultsToolStripMenuItem";
-            resetDefaultsToolStripMenuItem.Size = new Size(147, 22);
+            resetDefaultsToolStripMenuItem.Size = new Size(148, 22);
             resetDefaultsToolStripMenuItem.Text = "Reset &Defaults";
             // 
             // statusStrip1
@@ -147,7 +147,7 @@
             // statusLabel
             // 
             statusLabel.Name = "statusLabel";
-            statusLabel.Size = new Size(1085, 17);
+            statusLabel.Size = new Size(869, 17);
             statusLabel.Spring = true;
             statusLabel.Text = "Ready";
             statusLabel.TextAlign = ContentAlignment.MiddleLeft;
@@ -329,6 +329,7 @@
             // 
             // lvRunLog
             // 
+            lvRunLog.AllowColumnReorder = true;
             lvRunLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             lvRunLog.BorderStyle = BorderStyle.None;
             lvRunLog.Columns.AddRange(new ColumnHeader[] { colTime, colFile, colTokens, colTps, colTtft, colSize, colScale, colQuality, colStopped });
