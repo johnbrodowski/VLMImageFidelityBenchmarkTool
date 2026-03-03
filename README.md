@@ -6,6 +6,10 @@ The core question this tool answers: **what is the lowest fidelity image you can
 
 ---
 
+<img width="1366" height="729" alt="image" src="https://github.com/user-attachments/assets/546a2abe-a324-4d33-bdbd-6b4bfebaff1d" />
+  
+---
+
 ## Table of Contents
 
 - [Why This Exists](#why-this-exists)
