@@ -35,7 +35,8 @@ namespace VLMImageFidelityBenchmarkTool
 
         // Run log column indices
         private const int ColTime = 0, ColFile = 1, ColTokens = 2, ColTps = 3,
-                          ColTtft = 4, ColSize = 5, ColScale = 6, ColQuality = 7, ColStopped = 8;
+                          ColTtft = 4, ColSize = 5, ColScale = 6, ColQuality = 7,
+                          ColTemp = 8, ColStopped = 9;
 
         public FrmVlmBenchmark()
         {
@@ -52,6 +53,12 @@ namespace VLMImageFidelityBenchmarkTool
             btnResetImage.Click += (s, ev) => { trkScale.Value = 100; trkQuality.Value = 95; UpdatePreview(); SaveSettings(); };
             btnSaveReport.Click += BtnSaveReport_Click;
             lvRunLog.ColumnClick += LvRunLog_ColumnClick;
+            chkSweepScale.CheckedChanged += (s, ev) => SaveSettings();
+            chkSweepQuality.CheckedChanged += (s, ev) => SaveSettings();
+            chkSweepTemp.CheckedChanged += (s, ev) => SaveSettings();
+            nudTempStart.ValueChanged += (s, ev) => SaveSettings();
+            nudTempEnd.ValueChanged += (s, ev) => SaveSettings();
+            nudTempStep.ValueChanged += (s, ev) => SaveSettings();
             btnRunTest.Click += async (s, ev) => await RunAutoTestAsync();
             btnStopTest.Click += (s, ev) => { _testCts?.Cancel(); SetStatus("Stopping test…"); };
             trkScale.Scroll += (s, ev) => { UpdatePreview(); SaveSettings(); };
@@ -95,6 +102,12 @@ namespace VLMImageFidelityBenchmarkTool
             nudQualityStep.Value = 10;
             nudScalePasses.Value = 4;
             nudQualityPasses.Value = 4;
+            chkSweepScale.Checked = true;
+            chkSweepQuality.Checked = true;
+            chkSweepTemp.Checked = false;
+            nudTempStart.Value = nudTempStart.Maximum >= 1.00m ? 1.00m : nudTempStart.Maximum;
+            nudTempEnd.Value = nudTempEnd.Minimum;
+            nudTempStep.Value = nudTempStep.Minimum <= 0.10m && nudTempStep.Maximum >= 0.10m ? 0.10m : nudTempStep.Minimum;
             UpdatePreview();
             SaveSettings();
             SetStatus("Settings reset to defaults.");
@@ -127,6 +140,12 @@ namespace VLMImageFidelityBenchmarkTool
                     ["nudQualityStep"] = nudQualityStep.Value.ToString(),
                     ["nudScalePasses"] = nudScalePasses.Value.ToString(),
                     ["nudQualityPasses"] = nudQualityPasses.Value.ToString(),
+                    ["chkSweepScale"] = chkSweepScale.Checked.ToString(),
+                    ["chkSweepQuality"] = chkSweepQuality.Checked.ToString(),
+                    ["chkSweepTemp"] = chkSweepTemp.Checked.ToString(),
+                    ["nudTempStart"] = nudTempStart.Value.ToString(),
+                    ["nudTempEnd"] = nudTempEnd.Value.ToString(),
+                    ["nudTempStep"] = nudTempStep.Value.ToString(),
                 };
                 File.WriteAllText(SettingsPath,
                     JsonSerializer.Serialize(d, new JsonSerializerOptions { WriteIndented = true }));
@@ -166,6 +185,12 @@ namespace VLMImageFidelityBenchmarkTool
                 RestoreNud(d, "nudQualityStep", nudQualityStep);
                 RestoreNud(d, "nudScalePasses", nudScalePasses);
                 RestoreNud(d, "nudQualityPasses", nudQualityPasses);
+                if (d.TryGetValue("chkSweepScale", out var css) && bool.TryParse(css, out bool bss)) chkSweepScale.Checked = bss;
+                if (d.TryGetValue("chkSweepQuality", out var csq) && bool.TryParse(csq, out bool bsq)) chkSweepQuality.Checked = bsq;
+                if (d.TryGetValue("chkSweepTemp", out var cst) && bool.TryParse(cst, out bool bst)) chkSweepTemp.Checked = bst;
+                RestoreNud(d, "nudTempStart", nudTempStart);
+                RestoreNud(d, "nudTempEnd", nudTempEnd);
+                RestoreNud(d, "nudTempStep", nudTempStep);
 
                 if (d.TryGetValue("imagePath", out var ip) && !string.IsNullOrEmpty(ip) && File.Exists(ip))
                 {
@@ -357,7 +382,6 @@ namespace VLMImageFidelityBenchmarkTool
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern int SendMessage(IntPtr hWnd, int wMsg, int wParam, int lParam);
-
         private const int WM_VSCROLL = 0x115;
         private const int SB_BOTTOM = 7;
 
@@ -436,7 +460,7 @@ namespace VLMImageFidelityBenchmarkTool
                         //     Number between -2.0 and 2.0. Positive values penalize new tokens based on whether
                         //     they appear in the text so far, increasing the model's likelihood to talk about
                         //     new topics.
-                        //PresencePenalty = 0, //
+                        //PresencePenalty = 0, // 
                         //     Number between -2.0 and 2.0. Positive values penalize new tokens based on their
                         //     existing frequency in the text so far, decreasing the model's likelihood to repeat
                         //     the same line verbatim.
@@ -568,32 +592,26 @@ namespace VLMImageFidelityBenchmarkTool
                 return;
             }
 
-            int scaleStart = (int)nudScaleStart.Value;
-            int scaleEnd = (int)nudScaleEnd.Value;
-            int scaleStep = (int)nudScaleStep.Value;
-            int qualityStart = (int)nudQualityStart.Value;
-            int qualityEnd = (int)nudQualityEnd.Value;
-            int qualityStep = (int)nudQualityStep.Value;
+            bool sweepScale = chkSweepScale.Checked;
+            bool sweepQuality = chkSweepQuality.Checked;
+            bool sweepTemp = chkSweepTemp.Checked;
+
+            if (!sweepScale && !sweepQuality && !sweepTemp)
+            {
+                MessageBox.Show("Enable at least one sweep axis (Scale, Quality, or Temperature).",
+                    "Nothing to sweep", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             string testPrompt = txtTestPrompt.Text.Trim();
             if (string.IsNullOrEmpty(testPrompt)) testPrompt = "Describe what is in this image.";
 
-            // Build the list of scale values (always sweep downward)
-            int scaleFrom = Math.Max(scaleStart, scaleEnd);
-            int scaleTo = Math.Min(scaleStart, scaleEnd);
-            var scales = new List<int>();
-            for (int s = scaleFrom; s >= scaleTo; s -= scaleStep)
-                scales.Add(Math.Max(s, scaleTo));
-            if (scales.Count == 0 || scales[^1] != scaleTo) scales.Add(scaleTo);
+            // Build sweep lists — always high-to-low
+            var scales = sweepScale ? BuildIntList((int)nudScaleStart.Value, (int)nudScaleEnd.Value, (int)nudScaleStep.Value) : new List<int> { (int)trkScale.Value };
+            var qualities = sweepQuality ? BuildIntList((int)nudQualityStart.Value, (int)nudQualityEnd.Value, (int)nudQualityStep.Value) : new List<int> { (int)trkQuality.Value };
+            var temps = sweepTemp ? BuildDecimalList(nudTempStart.Value, nudTempEnd.Value, nudTempStep.Value) : new List<decimal> { 1.0m };
 
-            // Build quality values
-            int qualFrom = Math.Max(qualityStart, qualityEnd);
-            int qualTo = Math.Min(qualityStart, qualityEnd);
-            var qualities = new List<int>();
-            for (int q = qualFrom; q >= qualTo; q -= qualityStep)
-                qualities.Add(Math.Max(q, qualTo));
-            if (qualities.Count == 0 || qualities[^1] != qualTo) qualities.Add(qualTo);
-
-            int total = scales.Count * qualities.Count;
+            int total = scales.Count * qualities.Count * temps.Count;
             int run = 0;
 
             _testCts = new CancellationTokenSource();
@@ -611,80 +629,89 @@ namespace VLMImageFidelityBenchmarkTool
                     {
                         if (ct.IsCancellationRequested) break;
 
-                        run++;
-                        SetStatus($"Auto-test: {run}/{total} — Scale {scale}% Q {quality}");
-
                         string? testImg = BuildTestImage(scale, quality);
                         bool hasImg = testImg != null && File.Exists(testImg);
 
-                        bool firstToken = true;
-                        Invoke(() => { AppendChat($"[Test {run}/{total}] Scale:{scale}% Q:{quality}\r\n", Color.DarkBlue, bold: true); ScrollChatToBottom(); });
-
-                        await Task.Run(async () =>
+                        foreach (decimal temp in temps)
                         {
-                            var mediaMarker = _mtmdParameters.MediaMarker ?? NativeApi.MtmdDefaultMarker() ?? "[img-1]";
-                            string imageTag = hasImg ? mediaMarker : string.Empty;
-                            string sysPrompt = string.Empty;
-                            Invoke(() => { sysPrompt = txtSystemPrompt.Text.Trim(); });
-                            if (string.IsNullOrEmpty(sysPrompt)) sysPrompt = "You are a helpful assistant.";
-                            string prompt =
-                                $"<|startoftext|><|im_start|>system\n{sysPrompt}<|im_end|>\n" +
-                                $"<|im_start|>user\n{testPrompt}{imageTag}\n<|im_end|>\n" +
-                                $"<|im_start|>assistant\n";
+                            if (ct.IsCancellationRequested) break;
 
-                            var inferenceParams = new InferenceParams
+                            run++;
+                            SetStatus($"Auto-test: {run}/{total} — Scale {scale}%  Q {quality}  Temp {temp:F2}");
+
+                            bool firstToken = true;
+                            string header = $"[Test {run}/{total}]";
+                            if (sweepScale) header += $"  Scale:{scale}%";
+                            if (sweepQuality) header += $"  Q:{quality}";
+                            if (sweepTemp) header += $"  Temp:{temp:F2}";
+                            Invoke(() => { AppendChat(header + "\r\n", ChatColorMeta, bold: true); ScrollChatToBottom(); });
+
+                            await Task.Run(async () =>
                             {
-                                SamplingPipeline = new DefaultSamplingPipeline
+                                var mediaMarker = _mtmdParameters.MediaMarker ?? NativeApi.MtmdDefaultMarker() ?? "[img-1]";
+                                string imageTag = hasImg ? mediaMarker : string.Empty;
+                                string sysPrompt = string.Empty;
+                                Invoke(() => { sysPrompt = txtSystemPrompt.Text.Trim(); });
+                                if (string.IsNullOrEmpty(sysPrompt)) sysPrompt = "You are a helpful assistant.";
+                                string prompt =
+                                    $"<|startoftext|><|im_start|>system\n{sysPrompt}<|im_end|>\n" +
+                                    $"<|im_start|>user\n{testPrompt}{imageTag}\n<|im_end|>\n" +
+                                    $"<|im_start|>assistant\n";
+
+                                var inferenceParams = new InferenceParams
                                 {
-                                    Temperature = 1.0f,
-                                    GrammarOptimization = DefaultSamplingPipeline.GrammarOptimizationMode.Basic
-                                },
-                                MaxTokens = 8096,
-                                AntiPrompts = new List<string> { "User:\n" }
-                            };
+                                    SamplingPipeline = new DefaultSamplingPipeline
+                                    {
+                                        Temperature = (float)temp,
+                                        GrammarOptimization = DefaultSamplingPipeline.GrammarOptimizationMode.Basic
+                                    },
+                                    MaxTokens = 8096,
+                                    AntiPrompts = new List<string> { "User:\n" }
+                                };
 
-                            var sw = Stopwatch.StartNew();
-                            long ttft = -1;
-                            int tokens = 0;
+                                var sw = Stopwatch.StartNew();
+                                long ttft = -1;
+                                int tokens = 0;
 
-                            using var context = _model!.CreateContext(_modelParams!);
-                            var executor = new InteractiveExecutor(context, _clipModel!);
-                            if (hasImg)
-                            {
-                                executor.Embeds.Clear();
-                                executor.Embeds.Add(_clipModel!.LoadMedia(testImg!));
-                            }
+                                using var context = _model!.CreateContext(_modelParams!);
+                                var executor = new InteractiveExecutor(context, _clipModel!);
+                                if (hasImg)
+                                {
+                                    executor.Embeds.Clear();
+                                    executor.Embeds.Add(_clipModel!.LoadMedia(testImg!));
+                                }
 
-                            await foreach (var tok in executor.InferAsync(prompt, inferenceParams, ct))
-                            {
-                                if (tok.Contains("User:\n", StringComparison.OrdinalIgnoreCase)) break;
-                                if (ttft < 0) ttft = sw.ElapsedMilliseconds;
-                                tokens++;
+                                await foreach (var tok in executor.InferAsync(prompt, inferenceParams, ct))
+                                {
+                                    if (tok.Contains("User:\n", StringComparison.OrdinalIgnoreCase)) break;
+                                    if (ttft < 0) ttft = sw.ElapsedMilliseconds;
+                                    tokens++;
+                                    Invoke(() =>
+                                    {
+                                        if (firstToken) { AppendChat("Response: ", ChatColorAssistant, bold: true); firstToken = false; ScrollChatToBottom(); }
+                                        AppendChat(tok, Color.Black);
+                                    });
+                                }
+
+                                sw.Stop();
+                                bool stopped = ct.IsCancellationRequested;
+                                long ttftMs = ttft >= 0 ? ttft : 0;
+                                double genMs = ttft >= 0 ? sw.ElapsedMilliseconds - ttft : 0;
+                                double tps = genMs > 0 ? tokens / (genMs / 1000.0) : 0;
+
+                                int w = Math.Max(1, (int)(pbOriginal.Image!.Width * scale / 100.0));
+                                int h = Math.Max(1, (int)(pbOriginal.Image!.Height * scale / 100.0));
+
                                 Invoke(() =>
                                 {
-                                    if (firstToken) { AppendChat("Response: ", ChatColorAssistant, bold: true); firstToken = false; ScrollChatToBottom(); }
-                                    AppendChat(tok, Color.Black);
+                                    AppendChat($"\r\n[{tokens} tokens  {tps:F1} tok/s  TTFT {ttftMs}ms{(stopped ? "  stopped" : "")}]\r\n", ChatColorMeta);
+                                    AddRunLogEntry(DateTime.Now.ToString("HH:mm:ss"),
+                                        Path.GetFileName(imagePath), tokens, tps, ttftMs,
+                                        $"{w}×{h}", scale, quality, temp, stopped);
+                                    ScrollChatToBottom();
                                 });
-                            }
-
-                            sw.Stop();
-                            bool stopped = ct.IsCancellationRequested;
-                            long ttftMs = ttft >= 0 ? ttft : 0;
-                            double genMs = ttft >= 0 ? sw.ElapsedMilliseconds - ttft : 0;
-                            double tps = genMs > 0 ? tokens / (genMs / 1000.0) : 0;
-
-                            int w = Math.Max(1, (int)(pbOriginal.Image!.Width * scale / 100.0));
-                            int h = Math.Max(1, (int)(pbOriginal.Image!.Height * scale / 100.0));
-
-                            Invoke(() =>
-                            {
-                                AppendChat($"[{tokens} tokens  {tps:F1} tok/s  TTFT {ttftMs}ms{(stopped ? "  stopped" : "")}]\r\n\r\n", Color.DarkMagenta);
-                                AddRunLogEntry(DateTime.Now.ToString("HH:mm:ss"),
-                                    Path.GetFileName(imagePath), tokens, tps, ttftMs,
-                                    $"{w}×{h}", scale, quality, stopped);
-                                ScrollChatToBottom();
-                            });
-                        }, ct);
+                            }, ct);
+                        }
 
                         if (testImg != null && File.Exists(testImg))
                             try { File.Delete(testImg); } catch { }
@@ -700,6 +727,30 @@ namespace VLMImageFidelityBenchmarkTool
                 SetBusy(false, "Auto-test complete.");
                 AutoSaveTestResults();
             }
+        }
+
+        private static List<int> BuildIntList(int start, int end, int step)
+        {
+            int from = Math.Max(start, end);
+            int to = Math.Min(start, end);
+            step = Math.Max(1, step);
+            var list = new List<int>();
+            for (int v = from; v >= to; v -= step)
+                list.Add(Math.Max(v, to));
+            if (list.Count == 0 || list[^1] != to) list.Add(to);
+            return list;
+        }
+
+        private static List<decimal> BuildDecimalList(decimal start, decimal end, decimal step)
+        {
+            decimal from = Math.Max(start, end);
+            decimal to = Math.Min(start, end);
+            step = Math.Max(0.01m, step);
+            var list = new List<decimal>();
+            for (decimal v = from; v >= to; v -= step)
+                list.Add(Math.Max(decimal.Round(v, 2), to));
+            if (list.Count == 0 || list[^1] != to) list.Add(to);
+            return list;
         }
 
         private void AutoSaveTestResults()
@@ -725,7 +776,7 @@ namespace VLMImageFidelityBenchmarkTool
 
         private static void WriteRunLogCsv(string filePath, List<string[]> log)
         {
-            string[] headers = ["Time", "File", "Tokens", "Tok/s", "TTFT (ms)", "Size", "Scale %", "Quality", "Stopped"];
+            string[] headers = ["Time", "File", "Tokens", "Tok/s", "TTFT (ms)", "Size", "Scale %", "Quality", "Temp", "Stopped"];
             var sb = new StringBuilder();
             sb.AppendLine(string.Join(",", headers.Select(h => $"\"{h}\"")));
             foreach (var r in log)
@@ -772,7 +823,7 @@ namespace VLMImageFidelityBenchmarkTool
         }
 
         // Numeric columns — sort as number, fall back to string
-        private static readonly HashSet<int> NumericCols = [ColTokens, ColTps, ColTtft, ColScale, ColQuality];
+        private static readonly HashSet<int> NumericCols = [ColTokens, ColTps, ColTtft, ColScale, ColQuality, ColTemp];
 
         private void RefreshListView()
         {
@@ -801,12 +852,12 @@ namespace VLMImageFidelityBenchmarkTool
         }
 
         private void AddRunLogEntry(string time, string file, int tokens, double tps, long ttft,
-            string size, int scale, int quality, bool stopped)
+            string size, int scale, int quality, decimal temp, bool stopped)
         {
             string[] row = [
                 time, file, tokens.ToString(), tps.ToString("F1"),
                 ttft.ToString(), size, scale.ToString(), quality.ToString(),
-                stopped ? "Yes" : "No"
+                temp.ToString("F2"), stopped ? "Yes" : "No"
             ];
             _runLog.Insert(0, row);
             RefreshListView();
@@ -832,7 +883,7 @@ namespace VLMImageFidelityBenchmarkTool
 
             try
             {
-                string[] headers = ["Time", "File", "Tokens", "Tok/s", "TTFT (ms)", "Size", "Scale %", "Quality", "Stopped"];
+                string[] headers = ["Time", "File", "Tokens", "Tok/s", "TTFT (ms)", "Size", "Scale %", "Quality", "Temp", "Stopped"];
 
                 var sorted = _runLog
                     .OrderByDescending(r => double.TryParse(r[ColTps], out double v) ? v : 0)
